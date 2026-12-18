@@ -94,6 +94,24 @@ treating "nobody could be asked" as consent would turn it into a blanket allow
 for exactly the unattended clients it exists to constrain. It becomes reachable
 if the transport ever gains a session.
 
+## New: clients can be told apart, and renamed
+
+Per-client permissions are only as safe as your ability to tell the clients
+apart, and several installs of the same software register under the same name:
+three "Courier CLI", four "Claude". A save meant for one CLI once landed on its
+twin and blocked a running job's calendar.
+
+Same-named clients now get the date they were connected, then the start of
+their id if needed. These names are derived each time the settings page is
+shown, never stored. **Rename** sets an owner's name for any client, kept
+beside the registered one rather than replacing it. "Save permissions" now says
+which client it saves, and `[policy]` and `[auth]` log lines carry the name
+beside the id.
+
+A refusal for a read that was deliberately blocked now says the tool only reads
+and is blocked in Courier settings. It used to say "it is not a read, so it is
+treated as a change", which is false.
+
 ## Removed: server-wide tool group toggles
 
 The old Advanced section turned whole feature areas off for every client at

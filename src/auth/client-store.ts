@@ -53,12 +53,23 @@ interface StoredClient {
      * choice from an inherited one.
      */
     policy?: Record<string, Tier>;
+    /**
+     * A name the owner chose in Courier settings. Kept beside the registered
+     * `client.client_name` rather than overwriting it: what the client called
+     * itself stays visible as evidence of what it is.
+     */
+    label?: string;
 }
 
 /** A promoted client with the metadata the settings UI needs to describe it. */
 export interface AuthorizedClient {
     clientId: string;
     clientName?: string;
+    /** Owner-set name; see `StoredClient.label`. */
+    label?: string;
+    /** Registered metadata a display name can be derived from. */
+    clientUri?: string;
+    redirectUris?: string[];
     ownerId?: string;
     registeredAt?: number;
     promotedAt?: number;
@@ -287,6 +298,25 @@ export class CourierClientStore implements OAuthRegisteredClientsStore {
         return cleared;
     }
 
+    /**
+     * Sets the owner's name for a client, or clears it when the name is blank.
+     *
+     * Refuses a client that is not promoted, for the same reason as
+     * `setToolTier`: a provisional registration is anonymous, so anyone could
+     * otherwise write to the store. Length is the caller's to check; this
+     * trims and collapses whitespace so "Sweep" and " Sweep " are one name.
+     */
+    async setLabel(clientId: string, label: string): Promise<boolean> {
+        const clients = await this.load();
+        const entry = clients.get(clientId);
+        if (!entry || entry.expiresAt !== null) return false;
+
+        const cleaned = label.replace(/\s+/g, ' ').trim();
+        clients.set(clientId, { ...entry, label: cleaned || undefined });
+        await this.flush(clients);
+        return true;
+    }
+
     /** Records that a client is still in use. Best-effort: never blocks a request. */
     async touchClient(clientId: string, source?: string): Promise<void> {
         const clients = await this.load();
@@ -314,6 +344,9 @@ export class CourierClientStore implements OAuthRegisteredClientsStore {
             .map(([clientId, entry]) => ({
                 clientId,
                 clientName: entry.client.client_name,
+                label: entry.label,
+                clientUri: entry.client.client_uri,
+                redirectUris: entry.client.redirect_uris?.map(String),
                 ownerId: entry.ownerId,
                 registeredAt: entry.registeredAt,
                 promotedAt: entry.promotedAt,

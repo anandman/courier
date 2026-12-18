@@ -370,3 +370,50 @@ describe('restoring a client to defaults', () => {
         expect(await store.clearPolicy('provisional')).toBe(0);
     });
 });
+
+describe('naming a client', () => {
+    it('stores a name the owner chose, beside the registered one', async () => {
+        await register('c1', 'Courier CLI');
+        await store.promoteClient('c1', 'anand@example.com');
+
+        expect(await store.setLabel('c1', '  High Gain Design sweep ')).toBe(true);
+
+        const [client] = await store.listClientsForOwner('anand@example.com');
+        expect(client.label).toBe('High Gain Design sweep');
+        expect(client.clientName).toBe('Courier CLI');
+    });
+
+    it('clears the name when given nothing', async () => {
+        await register('c1', 'Courier CLI');
+        await store.promoteClient('c1', 'anand@example.com');
+        await store.setLabel('c1', 'Sweep');
+
+        expect(await store.setLabel('c1', '   ')).toBe(true);
+
+        const [client] = await store.listClientsForOwner('anand@example.com');
+        expect(client.label).toBeUndefined();
+    });
+
+    it('refuses a client nobody has authorized', async () => {
+        await register('c1', 'Courier CLI');
+        expect(await store.setLabel('c1', 'Sweep')).toBe(false);
+    });
+
+    it('survives a restart', async () => {
+        await register('c1', 'Courier CLI');
+        await store.promoteClient('c1', 'anand@example.com');
+        await store.setLabel('c1', 'Sweep');
+
+        const reopened = new CourierClientStore({ filePath: join(dir, 'oauth-clients.json') });
+        const [client] = await reopened.listClientsForOwner('anand@example.com');
+        expect(client.label).toBe('Sweep');
+    });
+
+    it('reports what a name can be derived from', async () => {
+        await register('c1');
+        await store.promoteClient('c1', 'anand@example.com');
+
+        const [client] = await store.listClientsForOwner('anand@example.com');
+        expect(client.redirectUris).toEqual(['https://client.example/callback']);
+    });
+});

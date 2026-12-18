@@ -86,6 +86,16 @@ Every MCP client that completes a sign-in is recorded against the identity that
 authorized it and listed under **Authorized clients** in the setup UI, with when
 it was authorized and when it was last used.
 
+**Names.** A client names itself when it registers, so several installs of the
+same software look alike. Wherever two listed clients share a name, Courier adds
+the date each was connected, then the start of its id if the dates match too
+(`Courier CLI · connected Oct 6 · d4a8`). Derived names are worked out each time
+the page is shown and never stored, so improving the rule improves every
+existing client. **Rename** sets a name of your own (up to 80 characters). The
+registered name stays visible under it, and clearing the field brings the
+derived name back. The permissions button names the client it will change, and
+the log records names beside client ids.
+
 **Revoke** removes it. Its refresh token stops working immediately, and its
 existing access token stops working on its next request — `verifyAccessToken`
 confirms the client still exists, so there is no window where a revoked client

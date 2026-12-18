@@ -37,6 +37,7 @@ import { createMcpServer } from './mcp-server.js';
 import { setPolicyProvider } from './policy/registry.js';
 import { isTier, type Tier } from './policy/tiers.js';
 import { createVaultStore } from './vault/index.js';
+import { MAX_LABEL_LENGTH, displayNames } from './client-names.js';
 import { describeAddresses } from './net-names.js';
 import { runWithPeerAddress, runWithRequestContext } from './request-context.js';
 import { createUserAccountManager } from './user-accounts.js';
@@ -631,6 +632,27 @@ async function startHttpServer() {
         );
     });
 
+    /**
+     * The clients this user may edit, and the names the settings page shows them
+     * under. Owned or unattributed, matching what the page lists.
+     *
+     * Names go into the log beside the id because the id alone is how the night
+     * of 2026-12-17 read: a save meant for one "Courier CLI" landed on another,
+     * and nothing in the journal said which was which.
+     */
+    const editableClients = async (userId: string) => {
+        const [owned, unattributed] = clientStore
+            ? await Promise.all([
+                  clientStore.listClientsForOwner(userId),
+                  clientStore.listUnattributedClients(),
+              ])
+            : [[], []];
+        const all = [...owned, ...unattributed];
+        return { ids: new Set(all.map((client) => client.clientId)), names: displayNames(all) };
+    };
+    const withName = (names: Map<string, string>, clientId: string) =>
+        names.has(clientId) ? `${clientId} ${JSON.stringify(names.get(clientId))}` : clientId;
+
     app.post('/ui/clients/revoke', async (req, res) => {
         const uiUser = resolveUiUser(req, authMode, oidcProviderConfig?.allowedUsers);
         if (!uiUser) {
@@ -649,12 +671,13 @@ async function startHttpServer() {
             return;
         }
 
+        const { names } = await editableClients(uiUser.userId);
         const revoked = await clientStore.deleteClient(clientId, uiUser.userId);
         // A failure here is either someone else's client or one that no longer
         // exists, and the two are deliberately indistinguishable to the caller:
         // saying which would confirm the existence of another user's client.
         console.warn(
-            `[auth] ${uiUser.userId} revoked client ${clientId}: ${revoked ? 'removed' : 'not found or not theirs'}`
+            `[auth] ${uiUser.userId} revoked client ${withName(names, clientId)}: ${revoked ? 'removed' : 'not found or not theirs'}`
         );
 
         res.redirect('/ui');
@@ -696,14 +719,8 @@ async function startHttpServer() {
         // Ownership is checked here, not in the store: the store knows about
         // clients, not about who is signed in. Without this, anyone allowlisted
         // could change permissions on another user's client by posting its id.
-        const [owned, unattributed] = await Promise.all([
-            clientStore.listClientsForOwner(uiUser.userId),
-            clientStore.listUnattributedClients(),
-        ]);
-        const mayEdit =
-            owned.some((client) => client.clientId === clientId) ||
-            unattributed.some((client) => client.clientId === clientId);
-        if (!mayEdit) {
+        const { ids, names } = await editableClients(uiUser.userId);
+        if (!ids.has(clientId)) {
             console.warn(
                 `[policy] ${uiUser.userId} tried to change permissions on client ${clientId}, which is not theirs`
             );
@@ -719,7 +736,7 @@ async function startHttpServer() {
         if (String(body.intent ?? '') === 'reset') {
             const cleared = await clientStore.clearPolicy(clientId);
             console.warn(
-                `[policy] ${uiUser.userId} restored defaults for client ${clientId}, clearing ${cleared} setting(s)`
+                `[policy] ${uiUser.userId} restored defaults for client ${withName(names, clientId)}, clearing ${cleared} setting(s)`
             );
             res.redirect(`/ui#client-${encodeURIComponent(clientId)}`);
             return;
@@ -749,13 +766,65 @@ async function startHttpServer() {
                 return;
             }
             console.warn(
-                `[policy] ${uiUser.userId} set ${change.tool} to ${change.tier ?? 'default'} for client ${clientId}`
+                `[policy] ${uiUser.userId} set ${change.tool} to ${change.tier ?? 'default'} for client ${withName(names, clientId)}`
             );
         }
 
         if (changes.length === 0) {
-            console.log(`[policy] ${uiUser.userId} saved client ${clientId} with nothing changed`);
+            console.log(`[policy] ${uiUser.userId} saved client ${withName(names, clientId)} with nothing changed`);
         }
+
+        res.redirect(`/ui#client-${encodeURIComponent(clientId)}`);
+    });
+
+    /**
+     * Sets or clears the owner's name for a client.
+     *
+     * Same ownership rule as permissions, and the same 404 for a client that is
+     * not theirs, so the route cannot be used to probe for other users' ids.
+     */
+    app.post('/ui/clients/rename', async (req, res) => {
+        const uiUser = resolveUiUser(req, authMode, oidcProviderConfig?.allowedUsers);
+        if (!uiUser) {
+            res.status(401).send('Unauthorized');
+            return;
+        }
+
+        if (!clientStore) {
+            res.status(500).send('Client registry is not configured');
+            return;
+        }
+
+        const body = req.body as Record<string, unknown>;
+        const clientId = String(body.clientId ?? '').trim();
+        if (!clientId) {
+            res.status(400).send('clientId is required');
+            return;
+        }
+
+        const label = String(body.label ?? '');
+        if (label.trim().length > MAX_LABEL_LENGTH) {
+            res.status(400).send(`A name can be at most ${MAX_LABEL_LENGTH} characters`);
+            return;
+        }
+
+        const before = await editableClients(uiUser.userId);
+        if (!before.ids.has(clientId)) {
+            console.warn(`[auth] ${uiUser.userId} tried to rename client ${clientId}, which is not theirs`);
+            res.status(404).send('No such client');
+            return;
+        }
+
+        if (!(await clientStore.setLabel(clientId, label))) {
+            res.status(400).send('That client cannot be named yet');
+            return;
+        }
+
+        const after = await editableClients(uiUser.userId);
+        console.warn(
+            `[auth] ${uiUser.userId} renamed client ${clientId}: ` +
+                `${JSON.stringify(before.names.get(clientId))} -> ${JSON.stringify(after.names.get(clientId))}`
+        );
 
         res.redirect(`/ui#client-${encodeURIComponent(clientId)}`);
     });

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { MAX_LABEL_LENGTH, displayNames, registeredName } from './client-names.js';
 import { ALWAYS_AVAILABLE_TOOLS, TOOL_GROUPS } from './tools/groups.js';
 import {
     READ_ONLY_TOOLS as ALL_READ_TOOLS,
@@ -362,6 +363,21 @@ const styles = `
   }
 
   .client-name { font-weight: 600; }
+
+  .client-rename > summary {
+    cursor: pointer;
+    color: var(--brand);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .client-rename form {
+    display: flex;
+    gap: 8px;
+    margin: 6px 0 2px;
+  }
+
+  .client-rename input[type="text"] { flex: 1; min-width: 0; }
 
   .client-meta {
     font-size: 13px;
@@ -1076,6 +1092,10 @@ export function renderNoVaultPage(): string {
 export interface UiClient {
     clientId: string;
     clientName?: string;
+    /** Owner-set name. Shown instead of the derived one when present. */
+    label?: string;
+    clientUri?: string;
+    redirectUris?: readonly string[];
     ownerId?: string;
     promotedAt?: number;
     lastSeenAt?: number;
@@ -1175,7 +1195,7 @@ function consequenceOfForDisplay(toolName: string): string {
     return ALL_READ_TOOLS.has(toolName) ? 'only reads' : consequenceOf(toolName);
 }
 
-function renderPolicyGroups(client: UiClient, overrides: Record<string, Tier>): string {
+function renderPolicyGroups(client: UiClient, overrides: Record<string, Tier>, displayName: string): string {
     const changed = Object.keys(overrides).length;
     const sections = POLICY_SECTIONS.map(
         (section) => `<section class="policy-section">
@@ -1189,7 +1209,7 @@ function renderPolicyGroups(client: UiClient, overrides: Record<string, Tier>): 
         <input type="hidden" name="clientId" value="${escapeHtml(client.clientId)}" />
         ${sections}
         <div class="actions">
-          <button class="button primary" type="submit" name="intent" value="save">${checkIcon} Save permissions</button>
+          <button class="button primary" type="submit" name="intent" value="save">${checkIcon} Save permissions for ${escapeHtml(displayName)}</button>
           ${
               changed > 0
                   ? `<button class="button secondary reset-policy" type="submit" name="intent" value="reset" data-count="${changed}">Restore defaults</button>`
@@ -1272,6 +1292,10 @@ export function renderUiPage(
           <p>Add an account to make mail, contacts, calendars, and tasks available to your MCP clients.</p>
         </div>`;
 
+    // Computed over everything on the page at once: whether a name needs
+    // disambiguating depends on what else is listed beside it.
+    const displayNameOf = displayNames([...clients, ...unattributedClients]);
+
     /**
      * One client, with its permissions.
      *
@@ -1281,7 +1305,9 @@ export function renderUiPage(
      * common case is wanting to see which clients exist, not to audit one.
      */
     const renderClientRow = (client: UiClient, unattributed: boolean) => {
-        const name = escapeHtml(client.clientName?.trim() || 'Unnamed client');
+        const displayName = displayNameOf.get(client.clientId) ?? registeredName(client);
+        const name = escapeHtml(displayName);
+        const label = client.label?.trim() ?? '';
         const overrides = client.policy ?? {};
         const changed = Object.keys(overrides).length;
         const restricted = ALL_TOOL_NAMES.filter(
@@ -1298,7 +1324,24 @@ export function renderUiPage(
               }</span>
               ${unattributed ? '<span class="client-meta">Authorized before Courier recorded which user connected it.</span>' : ''}
               <span class="client-meta">${restricted} of ${ALL_TOOL_NAMES.length} tools restricted${changed ? ` · ${changed} set by you` : ' · all at their defaults'}</span>
+              ${
+                  // The registered name is evidence of what the client is, so
+                  // it stays visible once the owner has named it something else.
+                  label
+                      ? `<span class="client-meta">Registered as “${escapeHtml(registeredName(client))}”</span>`
+                      : ''
+              }
               <span class="client-meta client-id">${escapeHtml(client.clientId)}</span>
+              <details class="client-rename">
+                <summary>Rename</summary>
+                <form method="post" action="/ui/clients/rename">
+                  <input type="hidden" name="clientId" value="${escapeHtml(client.clientId)}" />
+                  <input type="text" name="label" value="${escapeHtml(label)}" maxlength="${MAX_LABEL_LENGTH}"
+                    placeholder="${escapeHtml(registeredName(client))}" aria-label="Name for ${name}" />
+                  <button class="button secondary" type="submit">Save name</button>
+                </form>
+                <span class="hint">Leave it empty to go back to the automatic name.</span>
+              </details>
             </div>
             <form method="post" action="/ui/clients/revoke">
               <input type="hidden" name="clientId" value="${escapeHtml(client.clientId)}" />
@@ -1314,7 +1357,7 @@ export function renderUiPage(
               session, which this server does not keep &mdash; so it currently refuses the
               call, exactly like Block.
             </p>
-            ${renderPolicyGroups(client, overrides)}
+            ${renderPolicyGroups(client, overrides, displayName)}
           </details>`;
     };
 

@@ -211,3 +211,65 @@ describe('restoring a client to defaults', () => {
         expect(a).toBe(b);
     });
 });
+
+describe('telling clients apart in the settings UI', () => {
+    const oct6 = Date.UTC(2026, 9, 6, 18);
+    const page = (clients: UiClient[], unattributed: UiClient[] = []) =>
+        renderUiPage(user, [], null, null, clients, unattributed);
+
+    /** 2026-12-17: a save meant for one "Courier CLI" landed on its twin. */
+    it('gives same-named clients different names', () => {
+        const html = page([
+            { clientId: '6cb35f3b', clientName: 'Courier CLI', promotedAt: oct6 },
+            { clientId: 'd4a8d62c', clientName: 'Courier CLI', promotedAt: oct6 },
+        ]);
+
+        expect(html).toContain('Courier CLI · connected Oct 6 · 6cb3');
+        expect(html).toContain('Courier CLI · connected Oct 6 · d4a8');
+    });
+
+    it('disambiguates across owned and unattributed clients together', () => {
+        const html = page(
+            [{ clientId: 'aaaa1111', clientName: 'Claude', promotedAt: oct6 }],
+            [{ clientId: 'bbbb2222', clientName: 'Claude' }]
+        );
+
+        expect(html).toContain('Claude · connected Oct 6');
+        expect(html).toContain('Claude · bbbb');
+    });
+
+    it('says which client the save button will change', () => {
+        const html = page([{ clientId: 'c1', clientName: 'Courier CLI', label: 'HGD sweep', promotedAt: oct6 }]);
+        expect(html).toContain('Save permissions for HGD sweep');
+    });
+
+    it('shows an owner-set name, with the registered one beneath it', () => {
+        const html = page([{ clientId: 'c1', clientName: 'Courier CLI', label: 'HGD sweep', promotedAt: oct6 }]);
+
+        expect(html).toContain('<span class="client-name">HGD sweep</span>');
+        expect(html).toContain('Registered as “Courier CLI”');
+    });
+
+    it('does not repeat the registered name when no name has been set', () => {
+        const html = page([{ clientId: 'c1', clientName: 'ChatGPT', promotedAt: oct6 }]);
+        expect(html).not.toContain('Registered as');
+    });
+
+    it('offers a rename form for each client, prefilled with its current name', () => {
+        const html = page([{ clientId: 'c1', clientName: 'Courier CLI', label: 'HGD sweep', promotedAt: oct6 }]);
+
+        expect(html).toContain('action="/ui/clients/rename"');
+        expect(html).toMatch(/<input[^>]*name="label"[^>]*value="HGD sweep"/);
+        expect(html).toMatch(/<input[^>]*name="label"[^>]*maxlength="80"/);
+        // The form carries its own client id, independently of the permissions form.
+        const renameForm = html.slice(html.indexOf('action="/ui/clients/rename"'));
+        expect(renameForm.slice(0, 300)).toContain('name="clientId" value="c1"');
+    });
+
+    it('escapes an owner-set name', () => {
+        const html = page([{ clientId: 'c1', clientName: 'x', label: '<b>bold</b>', promotedAt: oct6 }]);
+
+        expect(html).not.toContain('<b>bold</b>');
+        expect(html).toContain('&lt;b&gt;bold&lt;/b&gt;');
+    });
+});
