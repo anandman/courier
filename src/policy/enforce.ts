@@ -10,7 +10,7 @@
 
 import { ElicitResultSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { consequenceOf, tierFor, type Tier } from './tiers.js';
+import { READ_ONLY_TOOLS, consequenceOf, tierFor, type Tier } from './tiers.js';
 
 export interface EnforcementRequest {
     toolName: string;
@@ -45,6 +45,21 @@ export async function enforce(request: EnforcementRequest): Promise<EnforcementO
 
     if (tier === 'allow') return { allowed: true };
 
+    // Reads are allowed by default, so a gated read was gated by a person. Say
+    // that, rather than describing a consequence the tool does not have: the
+    // fallthrough wording ("not a read, so treated as a change") once sent an
+    // agent off to blame the classification instead of the setting.
+    const isRead = READ_ONLY_TOOLS.has(request.toolName);
+
+    if (tier === 'deny' && isRead) {
+        return {
+            allowed: false,
+            reason:
+                `${request.toolName} is not permitted for this client. It only reads, but it is set to Block ` +
+                'for this client in Courier settings. Change that there if you intend to allow it.',
+        };
+    }
+
     if (tier === 'deny') {
         return {
             allowed: false,
@@ -72,10 +87,13 @@ export async function enforce(request: EnforcementRequest): Promise<EnforcementO
     // `confirm` behaves as "refused unless you grant this client the tool",
     // which is safe but is not what the name promises.
     if (!request.canElicit || !request.elicit) {
+        const why = isRead
+            ? 'it is set to Ask first for this client in Courier settings (it only reads)'
+            : `it ${consequenceOf(request.toolName)}`;
         return {
             allowed: false,
             reason:
-                `${request.toolName} needs confirmation because it ${consequenceOf(request.toolName)}, ` +
+                `${request.toolName} needs confirmation because ${why}, ` +
                 'and this client cannot ask you: it did not offer the MCP elicitation capability. ' +
                 'Set this tool to "allow" for this client in Courier settings if you want it to run unattended.',
         };

@@ -248,3 +248,51 @@ describe('separating the calendar act that reaches people', () => {
         expect(Object.keys(updateEventSchema.shape)).not.toContain('notify');
     });
 });
+
+describe('refusing a read that was deliberately blocked', () => {
+    /**
+     * Reads are allowed by default, so a read can only be refused because
+     * someone set it to Block for this client. The refusal used to fall through
+     * to "It is not a read, so it is treated as a change" -- false, and it sent
+     * the agent reading it off to blame Courier's classification instead of the
+     * setting that actually blocked it (2026-12-17, list_calendars).
+     */
+    it('says the tool only reads and points at the setting', async () => {
+        const outcome = await enforce({
+            toolName: 'list_calendars',
+            args: {},
+            overrides: { list_calendars: 'deny' },
+            canElicit: false,
+        });
+
+        expect(outcome.allowed).toBe(false);
+        const reason = (outcome as { reason: string }).reason;
+        expect(reason).not.toMatch(/not a read/);
+        expect(reason).toMatch(/only reads/);
+        expect(reason).toMatch(/Block/);
+        expect(reason).toMatch(/Courier settings/);
+    });
+
+    it('says the same when a read is set to ask first', async () => {
+        const outcome = await enforce({
+            toolName: 'search_emails',
+            args: {},
+            overrides: { search_emails: 'confirm' },
+            canElicit: false,
+        });
+
+        const reason = (outcome as { reason: string }).reason;
+        expect(reason).not.toMatch(/not a read/);
+        expect(reason).toMatch(/only reads/);
+    });
+
+    it('keeps the consequence wording for tools that change things', async () => {
+        const outcome = await enforce({
+            toolName: 'send_email',
+            args: {},
+            canElicit: false,
+        });
+
+        expect((outcome as { reason: string }).reason).toMatch(/cannot be undone/);
+    });
+});
